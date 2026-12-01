@@ -1,0 +1,79 @@
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { width: 100%; height: 100%; overflow: hidden; background: #000; font-family: system-ui, sans-serif; }
+canvas { display: block; }
+
+#overlay {
+  position: fixed; inset: 0; z-index: 10;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  background: rgba(0, 0, 0, 0.65); color: #fff; cursor: pointer; user-select: none;
+  text-align: center; gap: 12px;
+}
+#overlay h1 { font-size: 2.2rem; letter-spacing: 2px; }
+#overlay p { opacity: 0.85; line-height: 1.7; }
+#overlay.hidden { display: none; }
+#overlay .err { color: #ff8a80; }
+
+#crosshair {
+  position: fixed; top: 50%; left: 50%;
+  width: 6px; height: 6px; margin: -3px 0 0 -3px;
+  border-radius: 50%; background: rgba(255, 255, 255, 0.85);
+  box-shadow: 0 0 4px rgba(0,0,0,.8);
+  pointer-events: none;
+}
+
+/* ===== HUD kemampuan ===== */
+#hud {
+  position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%);
+  display: flex; gap: 10px; pointer-events: none; user-select: none;
+}
+.slot {
+  position: relative; width: 66px; height: 74px; border-radius: 8px; overflow: hidden;
+  background: linear-gradient(180deg, rgba(20,24,32,.75), rgba(8,10,14,.85));
+  border: 1px solid rgba(255,255,255,.18);
+  color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  transition: transform .12s, border-color .12s, box-shadow .12s;
+}
+.slot .ico { font-size: 26px; line-height: 1; color: var(--c); text-shadow: 0 0 10px var(--c); }
+.slot .n { font-size: 10px; opacity: .8; margin-top: 4px; letter-spacing: .5px; }
+.slot .k {
+  position: absolute; top: 3px; left: 5px; font-size: 11px; font-weight: 700; opacity: .9;
+}
+.slot .cd {
+  position: absolute; inset: 0; background: conic-gradient(rgba(0,0,0,.72) var(--p, 0%), transparent 0);
+}
+.slot .t { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 20px; font-weight: 700; }
+.slot.active { transform: translateY(-6px); border-color: var(--c); box-shadow: 0 0 14px var(--c); }
+.slot.deny { animation: deny .3s; }
+@keyframes deny { 25% { transform: translateX(-4px); } 75% { transform: translateX(4px); } }
+#hint {
+  position: fixed; left: 50%; bottom: 108px; transform: translateX(-50%);
+  color: rgba(255,255,255,.85); font-size: 13px; text-shadow: 0 1px 3px #000; pointer-events: none;
+}
+#menu { display: flex; gap: 12px; margin: 6px 0; }
+#menu button {
+  background: rgba(20,24,32,.85); color: #fff; border: 1px solid rgba(255,255,255,.25); border-radius: 8px;
+  padding: 12px 18px; font-size: 16px; cursor: pointer; display: flex; flex-direction: column; gap: 4px; min-width: 180px;
+  font-family: inherit; transition: border-color .15s, box-shadow .15s;
+}
+#menu button:hover { border-color: #ffd27a; box-shadow: 0 0 12px rgba(255,180,80,.5); }
+#menu button.raid:hover { border-color: #8fe04a; box-shadow: 0 0 14px rgba(120,220,80,.6); }
+#menu button small { font-size: 11px; opacity: .7; }
+.hidden { display: none !important; }
+#raidHud {
+  position: fixed; top: 16px; left: 50%; transform: translateX(-50%); color: #fff; font-size: 15px;
+  text-shadow: 0 1px 3px #000; background: rgba(0,0,0,.35); padding: 6px 14px; border-radius: 6px; pointer-events: none;
+}
+#hpWrap {
+  position: fixed; left: 24px; bottom: 26px; width: 240px; height: 18px; background: rgba(0,0,0,.55);
+  border: 1px solid rgba(255,255,255,.25); border-radius: 4px; overflow: hidden; pointer-events: none;
+}
+#hpBar { height: 100%; width: 100%; background: linear-gradient(90deg, #3fd15a, #9be36a); transition: width .15s; }
+#hpTxt { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 12px; color: #fff; font-weight: 700; text-shadow: 0 1px 2px #000; }
+#banner {
+  position: fixed; top: 26%; left: 50%; transform: translateX(-50%); text-align: center; color: #fff;
+  pointer-events: none; opacity: 0; transition: opacity .4s; text-shadow: 0 2px 8px #000;
+}
+#banner.show { opacity: 1; }
+#banner h2 { font-size: 42px; letter-spacing: 3px; }
+#banner p { font-size: 16px; opacity: .85; }
+#hurt { position: fixed; inset: 0; pointer-events: none; box-shadow: inset 0 0 160px 40px rgba(200,0,0,.9); opacity: 0; }
