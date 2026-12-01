@@ -10,33 +10,66 @@
     canvas { display: block; }
 
     #overlay {
-      position: fixed; inset: 0;
+      position: fixed; inset: 0; z-index: 10;
       display: flex; flex-direction: column; align-items: center; justify-content: center;
-      background: rgba(0, 0, 0, 0.6); color: #fff; cursor: pointer; user-select: none;
+      background: rgba(0, 0, 0, 0.65); color: #fff; cursor: pointer; user-select: none;
       text-align: center; gap: 12px;
     }
     #overlay h1 { font-size: 2.2rem; letter-spacing: 2px; }
-    #overlay p { opacity: 0.85; line-height: 1.6; }
+    #overlay p { opacity: 0.85; line-height: 1.7; }
     #overlay.hidden { display: none; }
+    #overlay .err { color: #ff8a80; }
 
     #crosshair {
       position: fixed; top: 50%; left: 50%;
       width: 6px; height: 6px; margin: -3px 0 0 -3px;
-      border-radius: 50%; background: rgba(255, 255, 255, 0.8);
+      border-radius: 50%; background: rgba(255, 255, 255, 0.85);
+      box-shadow: 0 0 4px rgba(0,0,0,.8);
       pointer-events: none;
+    }
+
+    /* ===== HUD kemampuan ===== */
+    #hud {
+      position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%);
+      display: flex; gap: 10px; pointer-events: none; user-select: none;
+    }
+    .slot {
+      position: relative; width: 66px; height: 74px; border-radius: 8px; overflow: hidden;
+      background: linear-gradient(180deg, rgba(20,24,32,.75), rgba(8,10,14,.85));
+      border: 1px solid rgba(255,255,255,.18);
+      color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center;
+      transition: transform .12s, border-color .12s, box-shadow .12s;
+    }
+    .slot .ico { font-size: 26px; line-height: 1; color: var(--c); text-shadow: 0 0 10px var(--c); }
+    .slot .n { font-size: 10px; opacity: .8; margin-top: 4px; letter-spacing: .5px; }
+    .slot .k {
+      position: absolute; top: 3px; left: 5px; font-size: 11px; font-weight: 700; opacity: .9;
+    }
+    .slot .cd {
+      position: absolute; inset: 0; background: conic-gradient(rgba(0,0,0,.72) var(--p, 0%), transparent 0);
+    }
+    .slot .t { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 20px; font-weight: 700; }
+    .slot.active { transform: translateY(-6px); border-color: var(--c); box-shadow: 0 0 14px var(--c); }
+    .slot.deny { animation: deny .3s; }
+    @keyframes deny { 25% { transform: translateX(-4px); } 75% { transform: translateX(4px); } }
+    #hint {
+      position: fixed; left: 50%; bottom: 108px; transform: translateX(-50%);
+      color: rgba(255,255,255,.85); font-size: 13px; text-shadow: 0 1px 3px #000; pointer-events: none;
     }
   </style>
 </head>
 <body>
   <div id="overlay">
     <h1>GAME SIHIR</h1>
-    <p>Klik untuk mulai</p>
+    <p id="status">Memuat tangan…</p>
     <p>
-      <b>W A S D</b> — bergerak &nbsp;|&nbsp; <b>Mouse</b> — melihat<br />
-      <b>Shift</b> — lari &nbsp;|&nbsp; <b>Spasi</b> — lompat &nbsp;|&nbsp; <b>Esc</b> — jeda
+      <b>W A S D</b> — bergerak &nbsp;|&nbsp; <b>Mouse</b> — melihat &nbsp;|&nbsp; <b>Shift</b> — lari &nbsp;|&nbsp; <b>Spasi</b> — lompat<br />
+      <b>C / Q / E / X</b> — siapkan sihir &nbsp;|&nbsp; <b>Klik kiri</b> — lepaskan &nbsp;|&nbsp; <b>Klik kanan</b> — batal &nbsp;|&nbsp; <b>Esc</b> — jeda
     </p>
   </div>
   <div id="crosshair"></div>
+  <div id="hint"></div>
+  <div id="hud"></div>
 
   <script type="importmap">
     {
@@ -50,6 +83,8 @@
   <script type="module">
     import * as THREE from 'three';
     import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+    import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
     // ================== KONFIGURASI ==================
     const ROOM_RADIUS = 20;
@@ -60,6 +95,10 @@
     const RUN_SPEED = 7.5;
     const JUMP_VELOCITY = 5.5;
     const GRAVITY = 15;
+    const VIEW = 1; // layer untuk viewmodel (tangan) — digambar di atas dunia agar tak menembus dinding
+
+    // Model tangan ber-rig (25 tulang/tangan, standar WebXR, lisensi MIT)
+    const HAND_URL = 'https://cdn.jsdelivr.net/npm/@webxr-input-profiles/assets@1.0/dist/profiles/generic-hand/';
 
     // ================== RENDERER / SCENE ==================
     const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -67,33 +106,70 @@
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.autoUpdate = false;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.1;
+    renderer.autoClear = false;
     document.body.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x1a1d24);
+    renderer.setClearColor(0x1a1d24); // bukan scene.background: itu memaksa clear di pass tangan
     scene.fog = new THREE.Fog(0x1a1d24, 15, 45);
 
-    const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.05, 100);
-    scene.add(camera); // perlu di-add karena tangan menempel ke kamera
+    const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.02, 100);
+    scene.add(camera);
+
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const envMap = pmrem.fromScene(new RoomEnvironment(renderer), 0.04).texture;
 
     // ================== CAHAYA ==================
-    scene.add(new THREE.HemisphereLight(0xdfe8ff, 0x3a3328, 0.6));
+    const hemi = new THREE.HemisphereLight(0xdfe8ff, 0x3a3328, 0.6);
+    hemi.layers.enableAll();
+    scene.add(hemi);
 
     const mainLight = new THREE.PointLight(0xfff2dd, 120, 40, 1.6);
     mainLight.position.set(0, ROOM_HEIGHT - 1, 0);
     mainLight.castShadow = true;
     mainLight.shadow.mapSize.set(1024, 1024);
     mainLight.shadow.bias = -0.002;
+    mainLight.layers.enableAll();
     scene.add(mainLight);
 
-    // ================== RUANG LINGKARAN KOSONG ==================
+    // Cahaya lembut dari arah kamera supaya tangan selalu terbaca jelas
+    const rimLight = new THREE.DirectionalLight(0xffe6d0, 0.9);
+    rimLight.position.set(0.6, 1, 0.4);
+    rimLight.layers.set(VIEW);
+    camera.add(rimLight, rimLight.target);
+
+    // Cahaya sihir di tangan (selalu ada, intensitas diubah → tanpa kompilasi ulang shader)
+    const handLight = new THREE.PointLight(0xff7a2a, 0, 1.5, 2);
+    handLight.layers.enableAll();
+    camera.add(handLight);
+
+    // Kolam cahaya untuk proyektil / ledakan
+    const lightPool = [];
+    for (let i = 0; i < 4; i++) {
+      const l = new THREE.PointLight(0xffffff, 0, 10, 2);
+      l.layers.enableAll();
+      l.userData = { busy: false, fade: 0 };
+      scene.add(l);
+      lightPool.push(l);
+    }
+    function takeLight(color) {
+      const l = lightPool.find((x) => !x.userData.busy) || lightPool[0];
+      l.userData.busy = true; l.userData.fade = 0;
+      l.color.set(color);
+      return l;
+    }
+    function releaseLight(l, fade = 6) { l.userData.busy = false; l.userData.fade = fade; }
+
+    // ================== RUANG LINGKARAN ==================
     const floorMat = new THREE.MeshStandardMaterial({ color: 0x6b6f78, roughness: 0.9 });
     const floor = new THREE.Mesh(new THREE.CircleGeometry(ROOM_RADIUS, 64), floorMat);
     floor.rotation.x = -Math.PI / 2;
     floor.receiveShadow = true;
     scene.add(floor);
 
-    // Garis lingkaran di lantai sebagai penanda arah/skala
     for (let r = 4; r < ROOM_RADIUS; r += 4) {
       const ring = new THREE.Mesh(
         new THREE.RingGeometry(r - 0.03, r + 0.03, 96),
@@ -120,111 +196,786 @@
     ceiling.position.y = ROOM_HEIGHT;
     scene.add(ceiling);
 
-    // ================== MANEKIN (PEMAIN) ==================
-    const woodMat = new THREE.MeshStandardMaterial({ color: 0xd9b48a, roughness: 0.55 });
-    const jointMat = new THREE.MeshStandardMaterial({ color: 0xb8916a, roughness: 0.5 });
-
-    // Material "bayangan saja": tak tergambar ke layar, tapi tetap masuk shadow map
+    // ================== BADAN (hanya bayangan) ==================
     const shadowOnlyMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
-
-    function part(geo, mat = woodMat) {
-      const m = new THREE.Mesh(geo, mat);
-      m.castShadow = true;
-      return m;
-    }
-
-    // Badan manekin (hanya untuk bayangan, tak terlihat dari kamera)
     const player = new THREE.Group();
     scene.add(player);
     {
-      const B = shadowOnlyMat;
-      const torso = part(new THREE.CapsuleGeometry(0.22, 0.5, 4, 12), B);
-      torso.position.y = 1.2;
-      const hips = part(new THREE.SphereGeometry(0.2, 16, 12), B);
-      hips.position.y = 0.92;
-      const neck = part(new THREE.CylinderGeometry(0.05, 0.06, 0.12, 10), B);
-      neck.position.y = 1.55;
-      const head = part(new THREE.SphereGeometry(0.13, 20, 16), B);
-      head.scale.set(1, 1.2, 1);
-      head.position.y = 1.72;
-      player.add(torso, hips, neck, head);
-
-      for (const side of [-1, 1]) {
-        const thigh = part(new THREE.CapsuleGeometry(0.08, 0.32, 4, 10), B);
-        thigh.position.set(side * 0.11, 0.66, 0);
-        const knee = part(new THREE.SphereGeometry(0.075, 12, 10), B);
-        knee.position.set(side * 0.11, 0.46, 0);
-        const shin = part(new THREE.CapsuleGeometry(0.065, 0.32, 4, 10), B);
-        shin.position.set(side * 0.11, 0.25, 0);
-        player.add(thigh, knee, shin);
+      const part = (geo, y, x = 0) => {
+        const m = new THREE.Mesh(geo, shadowOnlyMat);
+        m.castShadow = true; m.position.set(x, y, 0); player.add(m); return m;
+      };
+      part(new THREE.CapsuleGeometry(0.22, 0.5, 4, 12), 1.2);
+      part(new THREE.SphereGeometry(0.2, 16, 12), 0.92);
+      part(new THREE.SphereGeometry(0.13, 20, 16), 1.72).scale.set(1, 1.2, 1);
+      for (const s of [-1, 1]) {
+        part(new THREE.CapsuleGeometry(0.08, 0.32, 4, 10), 0.66, s * 0.11);
+        part(new THREE.CapsuleGeometry(0.065, 0.32, 4, 10), 0.25, s * 0.11);
       }
     }
 
-    // Tangan manekin — menempel ke kamera (viewmodel), satu-satunya yang terlihat
-    function createArm(side) {
-      // side: -1 kiri, 1 kanan
-      const shoulder = new THREE.Group();
-      const upper = part(new THREE.CapsuleGeometry(0.055, 0.26, 4, 12));
-      upper.position.y = -0.17;
-      const elbowGroup = new THREE.Group();
-      elbowGroup.position.y = -0.34;
-      const elbow = part(new THREE.SphereGeometry(0.058, 14, 10), jointMat);
-      const fore = part(new THREE.CapsuleGeometry(0.048, 0.24, 4, 12));
-      fore.position.y = -0.16;
-      const wrist = part(new THREE.SphereGeometry(0.04, 12, 10), jointMat);
-      wrist.position.y = -0.31;
-      const hand = part(new THREE.BoxGeometry(0.09, 0.13, 0.04));
-      hand.position.y = -0.39;
-      const thumb = part(new THREE.CapsuleGeometry(0.016, 0.05, 3, 8));
-      thumb.position.set(-side * 0.05, -0.36, 0.02);
-      thumb.rotation.z = side * 0.6;
+    // ================== TEKSTUR PROSEDURAL ==================
+    function canvasTex(w, h, draw) {
+      const c = document.createElement('canvas');
+      c.width = w; c.height = h;
+      draw(c.getContext('2d'), w, h);
+      const t = new THREE.CanvasTexture(c);
+      t.colorSpace = THREE.SRGBColorSpace;
+      return t;
+    }
+    const glowTex = canvasTex(128, 128, (g, w) => {
+      const gr = g.createRadialGradient(w / 2, w / 2, 0, w / 2, w / 2, w / 2);
+      gr.addColorStop(0, 'rgba(255,255,255,1)');
+      gr.addColorStop(0.2, 'rgba(255,255,255,0.75)');
+      gr.addColorStop(0.5, 'rgba(255,255,255,0.18)');
+      gr.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = gr; g.fillRect(0, 0, w, w);
+    });
+    const stripeTex = canvasTex(4, 64, (g, w, h) => {
+      const gr = g.createLinearGradient(0, 0, 0, h);
+      gr.addColorStop(0, '#000'); gr.addColorStop(0.5, '#fff'); gr.addColorStop(1, '#000');
+      g.fillStyle = gr; g.fillRect(0, 0, w, h);
+    });
+    const scorchTex = canvasTex(128, 128, (g, w) => {
+      const gr = g.createRadialGradient(w / 2, w / 2, 0, w / 2, w / 2, w / 2);
+      gr.addColorStop(0, 'rgba(10,6,4,0.95)');
+      gr.addColorStop(0.55, 'rgba(20,12,8,0.6)');
+      gr.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = gr; g.fillRect(0, 0, w, w);
+      for (let i = 0; i < 40; i++) { // serpihan tidak beraturan
+        const a = Math.random() * Math.PI * 2, r = w * (0.25 + Math.random() * 0.2);
+        g.fillStyle = 'rgba(15,10,6,0.35)';
+        g.beginPath(); g.arc(w / 2 + Math.cos(a) * r, w / 2 + Math.sin(a) * r, 2 + Math.random() * 6, 0, 7); g.fill();
+      }
+    });
+    // Detail pori kulit halus untuk bumpMap
+    const skinBump = canvasTex(256, 256, (g, w, h) => {
+      const img = g.createImageData(w, h);
+      for (let i = 0; i < w * h; i++) {
+        const v = 128 + (Math.random() - 0.5) * 50;
+        img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = v; img.data[i * 4 + 3] = 255;
+      }
+      g.putImageData(img, 0, 0);
+      g.globalAlpha = 0.15; // garis-garis halus
+      for (let i = 0; i < 120; i++) {
+        g.strokeStyle = Math.random() < 0.5 ? '#000' : '#fff';
+        g.beginPath();
+        const x = Math.random() * w, y = Math.random() * h;
+        g.moveTo(x, y); g.lineTo(x + (Math.random() - 0.5) * 40, y + (Math.random() - 0.5) * 8); g.stroke();
+      }
+    });
+    skinBump.colorSpace = THREE.NoColorSpace;
+    skinBump.wrapS = skinBump.wrapT = THREE.RepeatWrapping;
+    skinBump.repeat.set(3, 3);
 
-      elbowGroup.add(elbow, fore, wrist, hand, thumb);
-      shoulder.add(upper, elbowGroup);
+    // ================== SISTEM PARTIKEL ==================
+    class Particles {
+      constructor(max, parent, layer = 0) {
+        this.max = max; this.n = 0;
+        this.pos = new Float32Array(max * 3); this.col = new Float32Array(max * 3);
+        this.size = new Float32Array(max); this.alpha = new Float32Array(max);
+        this.vel = new Float32Array(max * 3); this.c0 = new Float32Array(max * 3); this.c1 = new Float32Array(max * 3);
+        this.age = new Float32Array(max); this.life = new Float32Array(max);
+        this.s0 = new Float32Array(max); this.s1 = new Float32Array(max);
+        this.drag = new Float32Array(max); this.grav = new Float32Array(max);
+        const geo = new THREE.BufferGeometry();
+        this.aPos = new THREE.BufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage);
+        this.aCol = new THREE.BufferAttribute(this.col, 3).setUsage(THREE.DynamicDrawUsage);
+        this.aSize = new THREE.BufferAttribute(this.size, 1).setUsage(THREE.DynamicDrawUsage);
+        this.aAlpha = new THREE.BufferAttribute(this.alpha, 1).setUsage(THREE.DynamicDrawUsage);
+        geo.setAttribute('position', this.aPos); geo.setAttribute('aColor', this.aCol);
+        geo.setAttribute('aSize', this.aSize); geo.setAttribute('aAlpha', this.aAlpha);
+        this.mat = new THREE.ShaderMaterial({
+          uniforms: { uScale: { value: 1 } },
+          vertexShader: `
+            attribute float aSize; attribute float aAlpha; attribute vec3 aColor;
+            uniform float uScale; varying vec3 vColor; varying float vAlpha;
+            void main() {
+              vColor = aColor; vAlpha = aAlpha;
+              vec4 mv = modelViewMatrix * vec4(position, 1.0);
+              gl_PointSize = min(aSize * uScale / max(-mv.z, 0.01), 300.0);
+              gl_Position = projectionMatrix * mv;
+            }`,
+          fragmentShader: `
+            varying vec3 vColor; varying float vAlpha;
+            void main() {
+              float d = length(gl_PointCoord - 0.5) * 2.0;
+              float a = pow(max(0.0, 1.0 - d), 1.6);
+              gl_FragColor = vec4(vColor * a * vAlpha, 1.0);
+            }`,
+          blending: THREE.AdditiveBlending, depthWrite: false, transparent: true,
+        });
+        this.points = new THREE.Points(geo, this.mat);
+        this.points.frustumCulled = false;
+        this.points.layers.set(layer);
+        this.points.renderOrder = 5;
+        parent.add(this.points);
+      }
+      emit(p, v, c0, c1, s0, s1, life, drag = 0, grav = 0) {
+        if (this.n >= this.max) return;
+        const i = this.n++, i3 = i * 3;
+        this.pos[i3] = p.x; this.pos[i3 + 1] = p.y; this.pos[i3 + 2] = p.z;
+        this.vel[i3] = v.x; this.vel[i3 + 1] = v.y; this.vel[i3 + 2] = v.z;
+        this.c0[i3] = c0.r; this.c0[i3 + 1] = c0.g; this.c0[i3 + 2] = c0.b;
+        this.c1[i3] = c1.r; this.c1[i3 + 1] = c1.g; this.c1[i3 + 2] = c1.b;
+        this.s0[i] = s0; this.s1[i] = s1; this.age[i] = 0; this.life[i] = life;
+        this.drag[i] = drag; this.grav[i] = grav;
+      }
+      kill(i) {
+        const j = --this.n;
+        if (i === j) return;
+        const copy3 = (a) => { a[i * 3] = a[j * 3]; a[i * 3 + 1] = a[j * 3 + 1]; a[i * 3 + 2] = a[j * 3 + 2]; };
+        copy3(this.pos); copy3(this.vel); copy3(this.c0); copy3(this.c1);
+        for (const a of [this.s0, this.s1, this.age, this.life, this.drag, this.grav]) a[i] = a[j];
+      }
+      update(dt) {
+        for (let i = 0; i < this.n; i++) {
+          this.age[i] += dt;
+          if (this.age[i] >= this.life[i]) { this.kill(i); i--; continue; }
+          const i3 = i * 3, t = this.age[i] / this.life[i];
+          const dr = Math.exp(-this.drag[i] * dt);
+          this.vel[i3] *= dr; this.vel[i3 + 1] = this.vel[i3 + 1] * dr - this.grav[i] * dt; this.vel[i3 + 2] *= dr;
+          this.pos[i3] += this.vel[i3] * dt; this.pos[i3 + 1] += this.vel[i3 + 1] * dt; this.pos[i3 + 2] += this.vel[i3 + 2] * dt;
+          for (let k = 0; k < 3; k++) this.col[i3 + k] = this.c0[i3 + k] + (this.c1[i3 + k] - this.c0[i3 + k]) * t;
+          this.size[i] = this.s0[i] + (this.s1[i] - this.s0[i]) * t;
+          this.alpha[i] = Math.min(1, this.age[i] * 25) * (1 - t) * (1 - t * 0.3);
+        }
+        const geo = this.points.geometry;
+        geo.setDrawRange(0, this.n);
+        this.aPos.needsUpdate = this.aCol.needsUpdate = this.aSize.needsUpdate = this.aAlpha.needsUpdate = true;
+      }
+    }
+    const worldFx = new Particles(4000, scene, 0);
+    const viewFx = new Particles(1200, camera, VIEW);
+    function updateParticleScale() {
+      const s = renderer.domElement.height / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
+      worldFx.mat.uniforms.uScale.value = viewFx.mat.uniforms.uScale.value = s;
+    }
+    updateParticleScale();
 
-      // Pose dasar: lengan ke depan, siku sedikit menekuk
-      shoulder.position.set(side * 0.28, -0.32, -0.05);
-      shoulder.rotation.set(1.25, 0, side * -0.15);
-      elbowGroup.rotation.x = 0.45;
+    // ================== PITA PETIR (ribbon menghadap kamera) ==================
+    class Ribbon {
+      constructor(maxPts, color, parent, layer = 0) {
+        this.max = maxPts;
+        const geo = new THREE.BufferGeometry();
+        this.p = new Float32Array(maxPts * 2 * 3);
+        const uv = new Float32Array(maxPts * 2 * 2), idx = [];
+        for (let i = 0; i < maxPts; i++) {
+          uv.set([i / (maxPts - 1), 0, i / (maxPts - 1), 1], i * 4);
+          if (i < maxPts - 1) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+        }
+        this.attr = new THREE.BufferAttribute(this.p, 3).setUsage(THREE.DynamicDrawUsage);
+        geo.setAttribute('position', this.attr);
+        geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+        geo.setIndex(idx);
+        this.mat = new THREE.MeshBasicMaterial({
+          map: stripeTex, color, blending: THREE.AdditiveBlending, transparent: true,
+          depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
+        });
+        this.mesh = new THREE.Mesh(geo, this.mat);
+        this.mesh.frustumCulled = false; this.mesh.layers.set(layer); this.mesh.renderOrder = 6;
+        this.mesh.visible = false;
+        parent.add(this.mesh);
+      }
+      // pts & eye dalam ruang lokal parent
+      set(pts, eye, width) {
+        const n = Math.min(pts.length, this.max);
+        const t = _v1, side = _v2, v = _v3;
+        for (let i = 0; i < n; i++) {
+          const a = pts[Math.max(0, i - 1)], b = pts[Math.min(n - 1, i + 1)];
+          t.subVectors(b, a).normalize();
+          v.subVectors(eye, pts[i]);
+          side.crossVectors(t, v).normalize().multiplyScalar(width * (1 - 0.6 * (i / (n - 1))));
+          this.p.set([pts[i].x - side.x, pts[i].y - side.y, pts[i].z - side.z, pts[i].x + side.x, pts[i].y + side.y, pts[i].z + side.z], i * 6);
+        }
+        this.mesh.geometry.setDrawRange(0, (n - 1) * 6);
+        this.attr.needsUpdate = true;
+        this.mesh.visible = true;
+      }
+    }
+    const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _v4 = new THREE.Vector3();
+    const _q = new THREE.Quaternion();
 
-      shoulder.userData = { side, elbowGroup, base: shoulder.position.clone(), baseRot: shoulder.rotation.clone() };
-      camera.add(shoulder);
-      return shoulder;
+    // Jalur petir bergerigi dari a ke b
+    function boltPath(a, b, segs, jitter) {
+      const dir = _v4.subVectors(b, a);
+      const len = dir.length();
+      dir.normalize();
+      const u = new THREE.Vector3(0, 1, 0);
+      if (Math.abs(dir.y) > 0.9) u.set(1, 0, 0);
+      const p1 = new THREE.Vector3().crossVectors(dir, u).normalize();
+      const p2 = new THREE.Vector3().crossVectors(dir, p1).normalize();
+      const pts = [];
+      for (let i = 0; i <= segs; i++) {
+        const f = i / segs, env = Math.sin(Math.PI * f) * jitter * len;
+        const p = new THREE.Vector3().lerpVectors(a, b, f);
+        if (i > 0 && i < segs) p.addScaledVector(p1, (Math.random() - 0.5) * env).addScaledVector(p2, (Math.random() - 0.5) * env);
+        pts.push(p);
+      }
+      return pts;
     }
 
-    const arms = [createArm(-1), createArm(1)];
+    // ================== MATERIAL TANGAN ==================
+    const skinMat = new THREE.MeshPhysicalMaterial({
+      color: 0xc98d6c, roughness: 0.52, metalness: 0,
+      sheen: 0.6, sheenRoughness: 0.45, sheenColor: new THREE.Color(0xffb399),
+      clearcoat: 0.12, clearcoatRoughness: 0.55,
+      bumpMap: skinBump, bumpScale: 0.35,
+      envMap, envMapIntensity: 0.35,
+    });
+    const leatherMat = new THREE.MeshStandardMaterial({ color: 0x3a2618, roughness: 0.62, envMap, envMapIntensity: 0.4, side: THREE.DoubleSide });
+    const metalMat = new THREE.MeshStandardMaterial({ color: 0xc9a25a, roughness: 0.3, metalness: 1, envMap, envMapIntensity: 1 });
+    const clothMat = new THREE.MeshStandardMaterial({ color: 0x1d2333, roughness: 0.95, envMap, envMapIntensity: 0.2, side: THREE.DoubleSide });
+    const cuffMat = new THREE.MeshStandardMaterial({ color: 0x2b3450, roughness: 0.9 });
+
+    // ================== POSE TANGAN ==================
+    // Pose ditulis untuk tangan KANAN (ruang kamera); tangan kiri otomatis dicerminkan.
+    // pos: posisi pergelangan, rot: [pitch, yaw, roll] lengan bawah, wrist: [tekuk, deviasi]
+    // jari: [pangkal, tengah, ujung] (radian lipatan) — jempol: [metakarpal, proksimal, distal, oposisi]
+    const HANDS = {
+      relaxed: { thumb: [0.15, 0.15, 0.1, 0.1], index: [0.2, 0.3, 0.15], middle: [0.25, 0.38, 0.2], ring: [0.3, 0.45, 0.25], pinky: [0.38, 0.5, 0.25], spread: 0.05 },
+      hold:    { thumb: [0.2, 0.25, 0.2, 0.35], index: [0.4, 0.45, 0.3], middle: [0.45, 0.5, 0.3], ring: [0.5, 0.55, 0.32], pinky: [0.55, 0.55, 0.3], spread: 0.3 },
+      open:    { thumb: [-0.15, 0, 0, -0.2], index: [-0.05, 0.02, 0], middle: [-0.05, 0.02, 0], ring: [0, 0.05, 0], pinky: [0.05, 0.05, 0], spread: 0.4 },
+      claw:    { thumb: [0.2, 0.4, 0.4, 0.2], index: [0.35, 0.8, 0.6], middle: [0.35, 0.85, 0.6], ring: [0.4, 0.85, 0.6], pinky: [0.45, 0.85, 0.6], spread: 0.45 },
+      point2:  { thumb: [0.5, 0.45, 0.3, 0.55], index: [0, 0.02, 0], middle: [0.02, 0.04, 0], ring: [1.45, 1.6, 0.9], pinky: [1.45, 1.6, 0.9], spread: 0.08 },
+      cup:     { thumb: [0.1, 0.2, 0.15, 0.3], index: [0.3, 0.5, 0.35], middle: [0.35, 0.55, 0.35], ring: [0.4, 0.55, 0.35], pinky: [0.45, 0.55, 0.3], spread: 0.15 },
+      fist:    { thumb: [0.6, 0.6, 0.5, 0.6], index: [1.5, 1.6, 1.0], middle: [1.5, 1.6, 1.0], ring: [1.5, 1.6, 1.0], pinky: [1.5, 1.6, 1.0], spread: 0 },
+    };
+    const ARMS = {
+      idle:         { pos: [0.25, -0.28, -0.38], rot: [0.38, 0.22, -0.85], wrist: [0.12, 0.1], hand: 'relaxed' },
+      lowered:      { pos: [0.24, -0.38, -0.32], rot: [0.3, 0.2, -0.75], wrist: [0.05, 0.1], hand: 'relaxed' },
+      fireReady:    { pos: [0.17, -0.2, -0.42], rot: [0.3, 0.3, -2.75], wrist: [0.35, 0], hand: 'hold' },
+      fireThrow:    { pos: [0.09, -0.11, -0.56], rot: [0.2, 0.15, -1.25], wrist: [1.05, 0], hand: 'open' },
+      boltReady:    { pos: [0.17, -0.19, -0.4], rot: [0.28, 0.28, -1.45], wrist: [0.05, -0.1], hand: 'point2' },
+      boltCast:     { pos: [0.08, -0.12, -0.56], rot: [0.08, 0.12, -1.5], wrist: [0, -0.05], hand: 'point2' },
+      barrierReady: { pos: [0.19, -0.21, -0.38], rot: [0.45, 0.3, -0.45], wrist: [0.55, 0], hand: 'claw' },
+      barrierCast:  { pos: [0.2, -0.13, -0.53], rot: [0.15, 0.1, -0.25], wrist: [1.2, 0], hand: 'open' },
+      novaReady:    { pos: [0.12, -0.18, -0.4], rot: [0.5, 0.55, -1.5], wrist: [0.15, 0], hand: 'cup' },
+      novaCast:     { pos: [0.07, -0.1, -0.55], rot: [0.15, 0.12, -0.3], wrist: [1.2, 0], hand: 'open' },
+    };
+    const POSE_LEN = 25;
+    function packPose(name, side) {
+      const a = ARMS[name], h = HANDS[a.hand], o = new Float32Array(POSE_LEN);
+      o.set([a.pos[0] * side, a.pos[1], a.pos[2], a.rot[0], a.rot[1] * side, a.rot[2] * side, a.wrist[0], a.wrist[1] * side], 0);
+      o.set(h.thumb, 8); o.set(h.index, 12); o.set(h.middle, 15); o.set(h.ring, 18); o.set(h.pinky, 21);
+      o[24] = h.spread;
+      return o;
+    }
+    const POSES = {};
+    function buildPoses() { for (const k in ARMS) POSES[k] = { R: packPose(k, 1), L: packPose(k, -1) }; }
+    buildPoses();
+
+    // ================== RIG LENGAN + TANGAN ==================
+    const FINGER_JOINTS = {
+      thumb: ['metacarpal', 'phalanx-proximal', 'phalanx-distal', 'tip'],
+      index: ['metacarpal', 'phalanx-proximal', 'phalanx-intermediate', 'phalanx-distal', 'tip'],
+      middle: ['metacarpal', 'phalanx-proximal', 'phalanx-intermediate', 'phalanx-distal', 'tip'],
+      ring: ['metacarpal', 'phalanx-proximal', 'phalanx-intermediate', 'phalanx-distal', 'tip'],
+      pinky: ['metacarpal', 'phalanx-proximal', 'phalanx-intermediate', 'phalanx-distal', 'tip'],
+    };
+    const AX = new THREE.Vector3(1, 0, 0), AY = new THREE.Vector3(0, 1, 0);
+    const viewRoot = new THREE.Group();
+    camera.add(viewRoot);
+
+    function ellipseScale(geo) { geo.scale(1.22, 0.86, 1); return geo; }
+
+    function buildForearm(runeMat) {
+      const g = new THREE.Group();
+      // Lengan bawah (kulit) dari pergelangan (z=0) ke arah siku (+z)
+      const prof = [[0.0255, -0.01], [0.027, 0.02], [0.031, 0.07], [0.037, 0.14], [0.042, 0.21], [0.045, 0.28], [0.045, 0.36], [0.043, 0.5]]
+        .map(([r, y]) => new THREE.Vector2(r, y));
+      const skinGeo = ellipseScale(new THREE.LatheGeometry(prof, 32).rotateX(Math.PI / 2));
+      g.add(new THREE.Mesh(skinGeo, skinMat));
+      // Bracer kulit dengan cincin logam dan rune bercahaya
+      const brGeo = ellipseScale(new THREE.CylinderGeometry(0.0375, 0.0315, 0.095, 32, 1, true).rotateX(Math.PI / 2));
+      const bracer = new THREE.Mesh(brGeo, leatherMat);
+      bracer.position.z = 0.055;
+      g.add(bracer);
+      for (const [z, r] of [[0.009, 0.0318], [0.101, 0.0378]]) {
+        const ring = new THREE.Mesh(ellipseScale(new THREE.TorusGeometry(r, 0.0026, 8, 40)), metalMat);
+        ring.position.z = z; g.add(ring);
+      }
+      const rune = new THREE.Mesh(ellipseScale(new THREE.CylinderGeometry(0.0352, 0.0345, 0.01, 40, 1, true).rotateX(Math.PI / 2)), runeMat);
+      rune.position.z = 0.05; g.add(rune);
+      // Lengan baju
+      const sleeve = new THREE.Mesh(ellipseScale(new THREE.CylinderGeometry(0.052, 0.049, 0.42, 28, 1, true).rotateX(Math.PI / 2)), clothMat);
+      sleeve.position.z = 0.17 + 0.21; g.add(sleeve);
+      const cuff = new THREE.Mesh(ellipseScale(new THREE.TorusGeometry(0.0495, 0.009, 10, 40)), cuffMat);
+      cuff.position.z = 0.17; g.add(cuff);
+      return g;
+    }
+
+    function rigHand(gltf, side) {
+      const root = gltf.scene;
+      root.updateMatrixWorld(true);
+      const prefix = side > 0 ? 'r' : 'l';
+      const bone = (n) => root.getObjectByName(n);
+      const wrist = bone('wrist');
+      // Model WebXR menyimpan tulang secara datar → susun ulang jadi rantai agar jari bisa ditekuk (FK)
+      const chains = {};
+      for (const [f, segs] of Object.entries(FINGER_JOINTS)) {
+        let parent = wrist;
+        chains[f] = segs.map((s) => {
+          const b = bone(f === 'thumb' ? `thumb-${s}` : `${f}-finger-${s}`);
+          parent.attach(b); parent = b;
+          b.userData.rest = b.quaternion.clone();
+          return b;
+        });
+      }
+      // Geser model agar sendi pergelangan berada di titik asal
+      root.updateMatrixWorld(true);
+      root.applyMatrix4(wrist.matrixWorld.clone().invert());
+      root.traverse((o) => {
+        if (o.isMesh) {
+          o.material = skinMat; o.frustumCulled = false;
+          o.castShadow = false; o.receiveShadow = false;
+        }
+      });
+      return { root, wrist, chains, prefix };
+    }
+
+    function createArm(side, gltf) {
+      const runeMat = new THREE.MeshStandardMaterial({ color: 0x101820, emissive: 0x3ad7ff, emissiveIntensity: 0.6, roughness: 0.4 });
+      const arm = new THREE.Group();          // posisi = pergelangan, orientasi = lengan bawah
+      arm.rotation.order = 'YXZ';
+      const wristPivot = new THREE.Group();
+      arm.add(buildForearm(runeMat), wristPivot);
+      const hand = rigHand(gltf, side);
+      hand.root.scale.multiplyScalar(1.06);
+      hand.root.position.multiplyScalar(1.06);
+      wristPivot.add(hand.root);
+
+      // Titik jangkar: tengah telapak & ujung jari
+      wristPivot.updateMatrixWorld(true);
+      const mid = hand.chains.middle[1].getWorldPosition(new THREE.Vector3());
+      const palm = new THREE.Object3D();
+      palm.position.copy(mid).multiplyScalar(0.55);
+      const orb = new THREE.Object3D();
+      orb.position.copy(palm.position).add(new THREE.Vector3(0, -0.06, 0));
+      wristPivot.add(palm, orb);
+
+      arm.traverse((o) => o.layers.set(VIEW));
+      viewRoot.add(arm);
+      const cur = new Float32Array(POSES.lowered[side > 0 ? 'R' : 'L']);
+      return {
+        side, key: side > 0 ? 'R' : 'L', group: arm, wristPivot, hand, runeMat, cur,
+        anchors: { palm, orb, index: hand.chains.index[4], middle: hand.chains.middle[4], thumb: hand.chains.thumb[3] },
+      };
+    }
+
+    const SPREAD = { index: 1, middle: 0.15, ring: -0.6, pinky: -1.2 };
+    function applyArm(a, off) {
+      const c = a.cur, s = a.side;
+      a.group.position.set(c[0] + off.px, c[1] + off.py, c[2] + off.pz);
+      a.group.rotation.set(c[3] + off.rx, c[4] + off.ry, c[5]);
+      a.wristPivot.rotation.set(c[6], c[7], 0);
+      const ch = a.hand.chains, idle = off.fidget;
+      // Jempol
+      const set = (b, fx, sy = 0) => {
+        b.quaternion.copy(b.userData.rest);
+        if (sy) b.quaternion.multiply(_q.setFromAxisAngle(AY, sy));
+        if (fx) b.quaternion.multiply(_q.setFromAxisAngle(AX, -fx));
+      };
+      set(ch.thumb[0], c[8], c[11] * s);
+      set(ch.thumb[1], c[9]);
+      set(ch.thumb[2], c[10]);
+      const names = ['index', 'middle', 'ring', 'pinky'];
+      for (let f = 0; f < 4; f++) {
+        const n = names[f], b = ch[n], o = 12 + f * 3;
+        const fid = idle * Math.sin(off.t * 1.3 + f * 0.9) * 0.06;
+        set(b[0], f >= 2 ? c[o] * 0.12 * (f - 1) : 0); // metakarpal manis & kelingking ikut melengkung
+        set(b[1], c[o] + fid, c[24] * SPREAD[n] * s);
+        set(b[2], c[o + 1] + fid);
+        set(b[3], c[o + 2] + fid * 0.5);
+      }
+    }
+
+    let arms = null;
+    const statusEl = document.getElementById('status');
+    const loader = new GLTFLoader();
+    Promise.all(['right', 'left'].map((s) => loader.loadAsync(HAND_URL + s + '.glb')))
+      .then(([r, l]) => {
+        arms = [createArm(1, r), createArm(-1, l)];
+        statusEl.textContent = 'Klik untuk mulai';
+      })
+      .catch((e) => {
+        console.error(e);
+        statusEl.innerHTML = '<span class="err">Gagal memuat model tangan (butuh koneksi internet).</span>';
+      });
+
+    // ================== OBJEK SIHIR DI TANGAN ==================
+    function glowSprite(color, size, layer) {
+      const s = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: glowTex, color, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, toneMapped: false,
+      }));
+      s.scale.setScalar(size); s.layers.set(layer); s.renderOrder = 7;
+      return s;
+    }
+    const handOrb = new THREE.Group();
+    const orbGlow = glowSprite(0xff7a2a, 0.22, VIEW), orbCore = glowSprite(0xfff1c0, 0.07, VIEW);
+    handOrb.add(orbGlow, orbCore);
+    handOrb.visible = false;
+    camera.add(handOrb);
+    const handArcs = [0, 1, 2].map(() => new Ribbon(10, 0x8fd8ff, camera, VIEW));
+    const handArcCore = [0, 1].map(() => new Ribbon(10, 0xffffff, camera, VIEW));
+
+    // ================== DUNIA: proyektil, perisai, kristal, bekas hangus ==================
+    const projectiles = [];
+    const barriers = [];
+    const decals = [];
+    const shockwaves = [];
+    const beams = []; // {ribbons, t, life, from, to}
+    const worldRibbons = Array.from({ length: 8 }, (_, i) => new Ribbon(18, i % 2 ? 0xffffff : 0x5ec8ff, scene, 0));
+
+    const fresnelMat = (color) => new THREE.ShaderMaterial({
+      uniforms: { uColor: { value: new THREE.Color(color) }, uFade: { value: 1 } },
+      vertexShader: `varying vec3 vN; varying vec3 vV;
+        void main(){ vec4 mv = modelViewMatrix*vec4(position,1.0); vN = normalize(normalMatrix*normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix*mv; }`,
+      fragmentShader: `uniform vec3 uColor; uniform float uFade; varying vec3 vN; varying vec3 vV;
+        void main(){ float f = pow(1.0 - abs(dot(vN, vV)), 2.2); gl_FragColor = vec4(uColor * (f * 1.6 + 0.05) * uFade, 1.0); }`,
+      blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    });
+
+    const barrierMat = new THREE.ShaderMaterial({
+      uniforms: { uTime: { value: 0 }, uFade: { value: 1 }, uReveal: { value: 1 }, uColor: { value: new THREE.Color(0x45ffd2) } },
+      vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+      fragmentShader: `
+        uniform float uTime, uFade, uReveal; uniform vec3 uColor; varying vec2 vUv;
+        float hexDist(vec2 p){ p = abs(p); return max(dot(p, normalize(vec2(1.0, 1.7320508))), p.x); }
+        vec4 hexCoords(vec2 uv){ vec2 r = vec2(1.0, 1.7320508); vec2 h = r*0.5; vec2 a = mod(uv, r)-h; vec2 b = mod(uv-h, r)-h;
+          vec2 gv = dot(a,a) < dot(b,b) ? a : b; return vec4(gv, uv-gv); }
+        float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        void main(){
+          vec4 hc = hexCoords(vUv * vec2(14.0, 7.0));
+          float d = hexDist(hc.xy);
+          float edge = smoothstep(0.40, 0.49, d);
+          float rnd = hash(hc.zw);
+          float pulse = 0.5 + 0.5*sin(uTime*3.0 + rnd*6.28 + vUv.y*4.0);
+          float fill = 0.05 + 0.12*pulse*rnd;
+          float border = 1.0 - smoothstep(0.0, 0.03, min(min(vUv.x, 1.0-vUv.x), 1.0-vUv.y));
+          float bottom = (1.0 - smoothstep(0.0, 0.3, vUv.y)) * 0.6;
+          float sc = fract(vUv.y - uTime*0.35) - 0.5;
+          float scan = exp(-sc*sc*400.0) * 0.45;
+          float a = edge*0.55 + fill + border + bottom + scan;
+          a *= 1.0 - smoothstep(uReveal - 0.06, uReveal, vUv.y);
+          gl_FragColor = vec4(uColor * a * uFade, 1.0);
+        }`,
+      blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    });
+    const BARRIER_W = 6, BARRIER_H = 3.2;
+    const barrierGeo = new THREE.PlaneGeometry(BARRIER_W, BARRIER_H, 1, 1).translate(0, BARRIER_H / 2, 0);
+    const previewMat = barrierMat.clone();
+    previewMat.uniforms.uFade.value = 0.22;
+    const barrierPreview = new THREE.Mesh(barrierGeo, previewMat);
+    barrierPreview.visible = false;
+    scene.add(barrierPreview);
+
+    // Kristal target
+    const crystals = [];
+    const crystalGeo = new THREE.OctahedronGeometry(0.45, 0).scale(0.8, 1.4, 0.8);
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2 + 0.3, r = 11 + (i % 2) * 4;
+      const color = new THREE.Color().setHSL(0.5 + i * 0.07, 0.8, 0.55);
+      const m = new THREE.Mesh(crystalGeo, new THREE.MeshStandardMaterial({
+        color, emissive: color, emissiveIntensity: 0.5, roughness: 0.15, metalness: 0.1, flatShading: true,
+      }));
+      m.castShadow = true;
+      const home = new THREE.Vector3(Math.cos(a) * r, 1.6, Math.sin(a) * r);
+      m.position.copy(home);
+      m.userData = { crystal: true, home, color, alive: true, respawn: 0, phase: i };
+      scene.add(m);
+      crystals.push(m);
+    }
+
+    // ================== SUARA (WebAudio sintetis) ==================
+    let actx = null, master, noiseBuf;
+    function audioInit() {
+      if (actx) return;
+      actx = new (window.AudioContext || window.webkitAudioContext)();
+      master = actx.createGain(); master.gain.value = 0.45; master.connect(actx.destination);
+      noiseBuf = actx.createBuffer(1, actx.sampleRate, actx.sampleRate);
+      const d = noiseBuf.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    }
+    function env(g, t, dur, gain, attack) {
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(gain, t + attack);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    }
+    function noise(dur, { type = 'bandpass', f0 = 800, f1 = f0, q = 1, gain = 0.4, attack = 0.01, delay = 0 } = {}) {
+      if (!actx) return;
+      const t = actx.currentTime + delay;
+      const src = actx.createBufferSource(); src.buffer = noiseBuf; src.loop = true;
+      const f = actx.createBiquadFilter(); f.type = type; f.Q.value = q;
+      f.frequency.setValueAtTime(f0, t); f.frequency.exponentialRampToValueAtTime(f1, t + dur);
+      const g = actx.createGain(); env(g, t, dur, gain, attack);
+      src.connect(f).connect(g).connect(master); src.start(t); src.stop(t + dur + 0.05);
+    }
+    function tone(dur, { type = 'sine', f0 = 440, f1 = f0, gain = 0.2, attack = 0.01, delay = 0 } = {}) {
+      if (!actx) return;
+      const t = actx.currentTime + delay;
+      const o = actx.createOscillator(); o.type = type;
+      o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+      const g = actx.createGain(); env(g, t, dur, gain, attack);
+      o.connect(g).connect(master); o.start(t); o.stop(t + dur + 0.05);
+    }
+    const sfx = {
+      equip(f = 500) { tone(0.3, { f0: f, f1: f * 2, gain: 0.08, attack: 0.05 }); noise(0.25, { f0: 3000, f1: 6000, gain: 0.05, attack: 0.08 }); },
+      whoosh() { noise(0.35, { f0: 500, f1: 2500, q: 0.7, gain: 0.45 }); },
+      fire() { this.whoosh(); tone(0.3, { type: 'sawtooth', f0: 220, f1: 70, gain: 0.06 }); },
+      boom(s = 1) {
+        noise(0.9 * s, { type: 'lowpass', f0: 2000, f1: 80, gain: Math.min(0.9, 0.6 * s), q: 0.5 });
+        tone(0.7 * s, { f0: 130, f1: 32, gain: Math.min(0.9, 0.55 * s) });
+      },
+      zap() {
+        noise(0.3, { type: 'highpass', f0: 3000, f1: 1500, gain: 0.35 });
+        for (let i = 0; i < 6; i++) tone(0.05, { type: 'square', f0: 200 + Math.random() * 1200, f1: 100 + Math.random() * 400, gain: 0.07, delay: i * 0.035 });
+      },
+      barrier() { tone(0.8, { type: 'triangle', f0: 180, f1: 360, gain: 0.18, attack: 0.05 }); noise(0.6, { f0: 800, f1: 3000, q: 2, gain: 0.15, attack: 0.1 }); },
+      nova() { tone(1.0, { type: 'sawtooth', f0: 90, f1: 400, gain: 0.08, attack: 0.3 }); this.whoosh(); },
+    };
+
+    // ================== KEMAMPUAN ==================
+    const C = (h) => new THREE.Color(h);
+    const SPELLS = {
+      KeyC: { id: 'barrier', key: 'C', name: 'Perisai', icon: '⬢', color: '#45ffd2', cd: 12, readyDelay: 0.3, release: 0.12, hold: 0.25, castTime: 0.5,
+              ready: { R: 'barrierReady', L: 'barrierReady' }, cast: { R: 'barrierCast', L: 'barrierCast' } },
+      KeyQ: { id: 'fire', key: 'Q', name: 'Bola Api', icon: '✹', color: '#ff7a2a', cd: 2.5, readyDelay: 0.25, release: 0.08, hold: 0.2, castTime: 0.42,
+              ready: { R: 'fireReady', L: 'lowered' }, cast: { R: 'fireThrow', L: 'lowered' } },
+      KeyE: { id: 'bolt', key: 'E', name: 'Petir', icon: 'ϟ', color: '#5ec8ff', cd: 4, readyDelay: 0.25, release: 0.06, hold: 0.22, castTime: 0.45,
+              ready: { R: 'lowered', L: 'boltReady' }, cast: { R: 'lowered', L: 'boltCast' } },
+      KeyX: { id: 'nova', key: 'X', name: 'Nova', icon: '✦', color: '#c06bff', cd: 25, readyDelay: 0.9, release: 0.1, hold: 0.28, castTime: 0.6,
+              ready: { R: 'novaReady', L: 'novaReady' }, cast: { R: 'novaCast', L: 'novaCast' } },
+    };
+    const cooldowns = Object.fromEntries(Object.keys(SPELLS).map((k) => [k, 0]));
+    let state = 'idle', active = null, equipT = 0, castT = 0, released = false, queuedCast = false;
+    const fx = { fire: 0, bolt: 0, barrier: 0, nova: 0 };
+
+    // HUD
+    const hud = document.getElementById('hud'), hint = document.getElementById('hint');
+    const slots = {};
+    for (const [code, sp] of Object.entries(SPELLS)) {
+      const el = document.createElement('div');
+      el.className = 'slot'; el.style.setProperty('--c', sp.color);
+      el.innerHTML = `<span class="ico">${sp.icon}</span><span class="n">${sp.name}</span><div class="cd"></div><span class="t"></span><span class="k">${sp.key}</span>`;
+      hud.appendChild(el);
+      slots[code] = el;
+    }
+    function updateHud() {
+      for (const code in SPELLS) {
+        const el = slots[code], cd = cooldowns[code];
+        el.querySelector('.cd').style.setProperty('--p', `${(cd / SPELLS[code].cd) * 100}%`);
+        el.querySelector('.t').textContent = cd > 0 ? Math.ceil(cd) : '';
+        el.classList.toggle('active', active === code);
+      }
+      hint.textContent = state === 'ready' ? `${SPELLS[active].name} — klik kiri untuk melepaskan, klik kanan untuk batal` : '';
+    }
+
+    function equip(code) {
+      const sp = SPELLS[code];
+      if (!sp || !arms || state === 'casting') return;
+      if (state === 'ready' && active === code) { cancel(); return; }
+      if (cooldowns[code] > 0) {
+        slots[code].classList.remove('deny'); void slots[code].offsetWidth; slots[code].classList.add('deny');
+        return;
+      }
+      active = code; state = 'ready'; equipT = 0; queuedCast = false;
+      sfx.equip({ fire: 420, bolt: 700, barrier: 330, nova: 220 }[sp.id]);
+    }
+    function cancel() { if (state === 'ready') { state = 'idle'; active = null; } }
+    function cast() {
+      if (state !== 'ready') return;
+      if (equipT < SPELLS[active].readyDelay) { queuedCast = true; return; } // klik terlalu cepat → eksekusi saat siap
+      state = 'casting'; castT = 0; released = false;
+    }
+
+    // ================== AIM ==================
+    const raycaster = new THREE.Raycaster();
+    const screenCenter = new THREE.Vector2(0, 0);
+    function aim(maxDist = 80) {
+      raycaster.setFromCamera(screenCenter, camera);
+      raycaster.far = maxDist;
+      const targets = [floor, wall, ceiling, ...barriers.map((b) => b.mesh), ...crystals.filter((c) => c.userData.alive)];
+      const hit = raycaster.intersectObjects(targets, false)[0];
+      if (hit) {
+        const n = hit.face ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld) : new THREE.Vector3(0, 1, 0);
+        if (hit.object === wall) n.set(-hit.point.x, 0, -hit.point.z).normalize();
+        if (n.dot(raycaster.ray.direction) > 0) n.negate();
+        return { point: hit.point.clone(), normal: n, object: hit.object };
+      }
+      return { point: raycaster.ray.at(maxDist, new THREE.Vector3()), normal: raycaster.ray.direction.clone().negate(), object: null };
+    }
+    const worldPos = (o) => o.getWorldPosition(new THREE.Vector3());
+    const toCam = (v) => camera.worldToLocal(v.clone());
+
+    // ================== EFEK ==================
+    let shake = 0;
+    const rand = (a = 1) => (Math.random() * 2 - 1) * a;
+    const rvec = (a = 1) => new THREE.Vector3(rand(a), rand(a), rand(a));
+
+    function addDecal(point, normal, size) {
+      const m = new THREE.Mesh(new THREE.CircleGeometry(size, 24), new THREE.MeshBasicMaterial({
+        map: scorchTex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4,
+      }));
+      m.position.copy(point).addScaledVector(normal, 0.01);
+      m.lookAt(_v1.copy(m.position).add(normal));
+      m.rotateZ(Math.random() * 6.28);
+      scene.add(m);
+      decals.push({ m, t: 0 });
+      if (decals.length > 24) { const d = decals.shift(); scene.remove(d.m); d.m.geometry.dispose(); d.m.material.dispose(); }
+    }
+
+    function explode(point, normal, { scale = 1, c0 = C(0xffe08a), c1 = C(0xff3300), spark = C(0xffc070), light = 0xff7a2a, ring = null } = {}) {
+      const n = Math.floor(70 * scale);
+      for (let i = 0; i < n; i++) {
+        const v = rvec(1).add(_v1.copy(normal).multiplyScalar(0.8)).normalize().multiplyScalar((2 + Math.random() * 4) * scale);
+        worldFx.emit(point, v, c0, c1, 0.5 * scale, 1.4 * scale, 0.4 + Math.random() * 0.5, 4, -1.5);
+      }
+      for (let i = 0; i < n * 0.6; i++) {
+        const v = rvec(1).add(_v1.copy(normal)).normalize().multiplyScalar((5 + Math.random() * 9) * Math.sqrt(scale));
+        worldFx.emit(point, v, spark, C(0xff4400), 0.08, 0.02, 0.5 + Math.random() * 0.8, 1, 9);
+      }
+      worldFx.emit(point, new THREE.Vector3(), C(0xffffff), c0, 2.5 * scale, 4 * scale, 0.18);
+      const l = takeLight(light);
+      l.position.copy(point).addScaledVector(normal, 0.5);
+      l.intensity = 60 * scale; l.distance = 14 * scale;
+      releaseLight(l, 5);
+      addDecal(point, normal, 0.9 * scale);
+      if (ring) {
+        const s = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 16), fresnelMat(ring));
+        s.position.copy(point); scene.add(s);
+        shockwaves.push({ m: s, t: 0, life: 0.7, size: 7 * scale });
+      }
+      const d = camera.position.distanceTo(point);
+      shake = Math.max(shake, Math.max(0, 1 - d / (25 * scale)) * 0.6 * scale);
+      sfx.boom(scale * Math.max(0.3, 1 - d / 40));
+    }
+
+    function breakCrystal(c) {
+      if (!c.userData.alive) return;
+      c.userData.alive = false; c.userData.respawn = 4; c.visible = false;
+      const col = c.userData.color;
+      for (let i = 0; i < 60; i++) worldFx.emit(c.position, rvec(5), C(0xffffff), col, 0.25, 0.05, 0.6 + Math.random() * 0.6, 1.5, 6);
+    }
+
+    function spawnProjectile(kind, from, to) {
+      const big = kind === 'nova';
+      const g = new THREE.Group();
+      const col = big ? 0xc06bff : 0xff7a2a;
+      g.add(glowSprite(col, big ? 1.6 : 0.8, 0), glowSprite(big ? 0xf3e0ff : 0xfff1c0, big ? 0.5 : 0.25, 0));
+      g.position.copy(from);
+      scene.add(g);
+      const dir = _v1.subVectors(to, from).normalize();
+      const l = takeLight(col);
+      l.intensity = big ? 25 : 12; l.distance = big ? 12 : 7;
+      projectiles.push({ kind, g, l, vel: dir.clone().multiplyScalar(big ? 16 : 26), r: big ? 0.45 : 0.18, life: 4 });
+    }
+
+    function lightningStrike(from) {
+      const hit = aim(60);
+      beams.push({ from: from.clone(), to: hit.point.clone(), t: 0, life: 0.28, regen: 0 });
+      const l = takeLight(0x5ec8ff);
+      l.position.copy(hit.point).addScaledVector(hit.normal, 0.4);
+      l.intensity = 40; l.distance = 10;
+      releaseLight(l, 4);
+      for (let i = 0; i < 50; i++) {
+        const v = rvec(1).add(hit.normal).normalize().multiplyScalar(4 + Math.random() * 7);
+        worldFx.emit(hit.point, v, C(0xffffff), C(0x2a7bff), 0.07, 0.02, 0.3 + Math.random() * 0.5, 1, 8);
+      }
+      worldFx.emit(hit.point, new THREE.Vector3(), C(0xbfe8ff), C(0x2a7bff), 1.2, 2.2, 0.2);
+      addDecal(hit.point, hit.normal, 0.5);
+      if (hit.object && hit.object.userData.crystal) breakCrystal(hit.object);
+      shake = Math.max(shake, 0.2);
+      sfx.zap();
+    }
+
+    function placeBarrier(preview) {
+      const hit = aim(10);
+      const p = hit.point.clone();
+      if (hit.object !== floor) { // jika tidak mengenai lantai, letakkan di depan pemain
+        _v1.copy(raycaster.ray.direction).setY(0).normalize();
+        p.copy(camera.position).addScaledVector(_v1, Math.min(6, camera.position.distanceTo(hit.point) - 0.5));
+      }
+      p.y = 0;
+      const rMax = ROOM_RADIUS - 0.5, r = Math.hypot(p.x, p.z);
+      if (r > rMax) { p.x *= rMax / r; p.z *= rMax / r; }
+      preview.position.copy(p);
+      preview.lookAt(camera.position.x, 0, camera.position.z);
+      return p;
+    }
+    function spawnBarrier() {
+      const mesh = new THREE.Mesh(barrierGeo, barrierMat.clone());
+      placeBarrier(mesh);
+      scene.add(mesh);
+      mesh.updateMatrixWorld();
+      const normal = new THREE.Vector3(0, 0, 1).applyQuaternion(mesh.quaternion);
+      const tangent = new THREE.Vector3(1, 0, 0).applyQuaternion(mesh.quaternion);
+      barriers.push({ mesh, t: 0, life: 10, normal, tangent });
+      for (let i = 0; i < 80; i++) {
+        const p = mesh.position.clone().addScaledVector(tangent, rand(BARRIER_W / 2));
+        worldFx.emit(p, new THREE.Vector3(rand(0.3), 1.5 + Math.random() * 2, rand(0.3)), C(0xc8fff0), C(0x14a080), 0.18, 0.05, 0.8 + Math.random() * 0.6, 1, 0);
+      }
+      shake = Math.max(shake, 0.15);
+      sfx.barrier();
+    }
+
+    function onRelease(sp) {
+      const [R, L] = arms;
+      if (sp.id === 'fire') {
+        const from = worldPos(R.anchors.orb);
+        spawnProjectile('fire', from, aim().point);
+        fx.fire = 0; sfx.fire();
+      } else if (sp.id === 'bolt') {
+        lightningStrike(worldPos(L.anchors.index));
+        fx.bolt = 0;
+      } else if (sp.id === 'barrier') {
+        spawnBarrier(); fx.barrier = 0;
+      } else if (sp.id === 'nova') {
+        const from = worldPos(R.anchors.palm).lerp(worldPos(L.anchors.palm), 0.5);
+        spawnProjectile('nova', from, aim().point);
+        fx.nova = 0; shake = Math.max(shake, 0.35); sfx.nova();
+      }
+    }
 
     // ================== KONTROL ==================
     const controls = new PointerLockControls(camera, document.body);
     const overlay = document.getElementById('overlay');
-    overlay.addEventListener('click', () => controls.lock());
+    overlay.addEventListener('click', () => { if (!arms) return; audioInit(); controls.lock(); });
     controls.addEventListener('lock', () => overlay.classList.add('hidden'));
     controls.addEventListener('unlock', () => overlay.classList.remove('hidden'));
 
     const keys = {};
-    window.addEventListener('keydown', (e) => { keys[e.code] = true; });
+    window.addEventListener('keydown', (e) => {
+      keys[e.code] = true;
+      if (controls.isLocked && SPELLS[e.code] && !e.repeat) equip(e.code);
+    });
     window.addEventListener('keyup', (e) => { keys[e.code] = false; });
+    window.addEventListener('mousedown', (e) => {
+      if (!controls.isLocked) return;
+      if (e.button === 0) cast();
+      if (e.button === 2) cancel();
+    });
+    window.addEventListener('contextmenu', (e) => e.preventDefault());
+    let mouseDX = 0, mouseDY = 0;
+    window.addEventListener('mousemove', (e) => {
+      if (!controls.isLocked) return;
+      mouseDX += e.movementX || 0; mouseDY += e.movementY || 0;
+    });
 
     // State pemain
-    const pos = new THREE.Vector3(0, 0, 8); // posisi kaki
-    let velY = 0;
-    let onGround = true;
-    let walkCycle = 0;
-    let moveAmount = 0;
+    const pos = new THREE.Vector3(0, 0, 8);
+    let velY = 0, onGround = true, walkCycle = 0, moveAmount = 0, landKick = 0;
+    const sway = new THREE.Vector2();
 
     // ================== LOOP ==================
     const clock = new THREE.Clock();
-    const fwd = new THREE.Vector3();
-    const right = new THREE.Vector3();
-    const move = new THREE.Vector3();
+    const fwd = new THREE.Vector3(), right = new THREE.Vector3(), move = new THREE.Vector3();
+    const off = { px: 0, py: 0, pz: 0, rx: 0, ry: 0, fidget: 1, t: 0 };
 
-    function update(dt) {
-      // Arah horizontal dari kamera
+    function updatePlayer(dt) {
       camera.getWorldDirection(fwd);
-      fwd.y = 0;
-      fwd.normalize();
+      fwd.y = 0; fwd.normalize();
       right.crossVectors(fwd, camera.up).normalize();
-
       move.set(0, 0, 0);
       if (controls.isLocked) {
         if (keys.KeyW) move.add(fwd);
@@ -234,57 +985,289 @@
       }
       const moving = move.lengthSq() > 0;
       const running = keys.ShiftLeft || keys.ShiftRight;
-      const speed = running ? RUN_SPEED : WALK_SPEED;
-      if (moving) move.normalize().multiplyScalar(speed * dt);
+      if (moving) move.normalize().multiplyScalar((running ? RUN_SPEED : WALK_SPEED) * dt);
       pos.add(move);
-
-      // Lompat & gravitasi
-      if (controls.isLocked && keys.Space && onGround) {
-        velY = JUMP_VELOCITY;
-        onGround = false;
-      }
+      if (controls.isLocked && keys.Space && onGround) { velY = JUMP_VELOCITY; onGround = false; }
       velY -= GRAVITY * dt;
       pos.y += velY * dt;
-      if (pos.y <= 0) { pos.y = 0; velY = 0; onGround = true; }
-
-      // Tabrakan dengan dinding lingkaran
-      const maxR = ROOM_RADIUS - PLAYER_RADIUS;
-      const r = Math.hypot(pos.x, pos.z);
+      if (pos.y <= 0) { if (!onGround) landKick = Math.min(1, -velY / 8); pos.y = 0; velY = 0; onGround = true; }
+      const maxR = ROOM_RADIUS - PLAYER_RADIUS, r = Math.hypot(pos.x, pos.z);
       if (r > maxR) { pos.x *= maxR / r; pos.z *= maxR / r; }
-
-      // Animasi langkah
       const target = moving && onGround ? (running ? 1.6 : 1) : 0;
       moveAmount += (target - moveAmount) * Math.min(1, dt * 8);
       walkCycle += dt * (running ? 11 : 8) * (moving ? 1 : 0);
+      landKick *= Math.exp(-dt * 8);
 
       const bob = Math.sin(walkCycle * 2) * 0.035 * moveAmount;
-      camera.position.set(pos.x, pos.y + EYE_HEIGHT + bob, pos.z);
-
-      // Badan manekin mengikuti posisi & arah hadap
+      camera.position.set(pos.x, pos.y + EYE_HEIGHT + bob - landKick * 0.06, pos.z);
+      if (shake > 0.001) {
+        camera.position.add(rvec(shake * 0.05));
+        shake *= Math.exp(-dt * 7);
+      }
       player.position.copy(pos);
       player.rotation.y = Math.atan2(fwd.x, fwd.z) + Math.PI;
+    }
 
-      // Ayunan tangan + napas saat diam
-      const t = clock.elapsedTime;
-      for (const arm of arms) {
-        const { side, base, baseRot, elbowGroup } = arm.userData;
-        const swing = Math.sin(walkCycle + (side > 0 ? 0 : Math.PI)) * 0.18 * moveAmount;
-        const breathe = Math.sin(t * 1.5) * 0.008;
-        arm.position.set(
-          base.x + Math.cos(walkCycle) * 0.012 * moveAmount,
-          base.y + breathe - Math.abs(Math.sin(walkCycle)) * 0.02 * moveAmount,
-          base.z + swing * 0.15
-        );
-        arm.rotation.x = baseRot.x + swing;
-        elbowGroup.rotation.x = 0.45 + Math.max(0, swing) * 0.6;
-        if (!onGround) arm.rotation.x = baseRot.x - 0.25; // tangan naik saat melompat
+    function updateSpellState(dt) {
+      for (const k in cooldowns) cooldowns[k] = Math.max(0, cooldowns[k] - dt);
+      if (state === 'ready') {
+        equipT += dt;
+        if (queuedCast && equipT >= SPELLS[active].readyDelay) { queuedCast = false; cast(); }
       }
+      if (state === 'casting') {
+        const sp = SPELLS[active];
+        castT += dt;
+        if (!released && castT >= sp.release) { released = true; onRelease(sp); cooldowns[active] = sp.cd; }
+        if (castT >= sp.castTime) { state = 'idle'; active = null; }
+      }
+    }
+
+    function updateArms(dt, t) {
+      const sp = active ? SPELLS[active] : null;
+      // Sway mengikuti gerak mouse (efek inersia)
+      const k = 1 - Math.exp(-dt * 10);
+      sway.x += (THREE.MathUtils.clamp(-mouseDX * 0.0005, -0.05, 0.05) - sway.x) * k;
+      sway.y += (THREE.MathUtils.clamp(mouseDY * 0.0005, -0.05, 0.05) - sway.y) * k;
+      mouseDX = mouseDY = 0;
+
+      for (const a of arms) {
+        let name = 'idle', speed = 10;
+        if (state === 'ready') { name = sp.ready[a.key]; speed = 12; }
+        else if (state === 'casting') {
+          const thrust = castT < sp.hold;
+          name = thrust ? sp.cast[a.key] : 'idle';
+          speed = thrust ? 30 : 9;
+        }
+        const tgt = POSES[name][a.key], kk = 1 - Math.exp(-speed * dt);
+        for (let i = 0; i < POSE_LEN; i++) a.cur[i] += (tgt[i] - a.cur[i]) * kk;
+
+        const s = a.side;
+        const swing = Math.sin(walkCycle + (s > 0 ? 0 : Math.PI)) * moveAmount;
+        const breathe = Math.sin(t * 1.5 + s) * 0.004;
+        off.px = sway.x + Math.cos(walkCycle) * 0.008 * moveAmount;
+        off.py = breathe - Math.abs(Math.sin(walkCycle)) * 0.012 * moveAmount - landKick * 0.04 + (onGround ? 0 : -0.03) + sway.y;
+        off.pz = swing * 0.012;
+        off.rx = swing * 0.04 + sway.y * 1.5 + (onGround ? 0 : 0.12);
+        off.ry = sway.x * 1.5;
+        off.fidget = state === 'idle' ? 1 : 0.3;
+        off.t = t;
+        applyArm(a, off);
+
+        // Rune di bracer bersinar sesuai warna sihir aktif
+        const glow = state !== 'idle' && sp ? 3 + Math.sin(t * 10) * 0.5 : 0.6 + Math.sin(t * 2 + s) * 0.2;
+        a.runeMat.emissive.lerp(_c.set(sp ? sp.color : 0x3ad7ff), k);
+        a.runeMat.emissiveIntensity += (glow - a.runeMat.emissiveIntensity) * k;
+      }
+    }
+    const _c = new THREE.Color();
+
+    function updateHandFx(dt, t) {
+      const [R, L] = arms;
+      const sp = active ? SPELLS[active] : null;
+      const id = state === 'ready' && sp ? sp.id : null;
+      const k = 1 - Math.exp(-dt * 8);
+      for (const key in fx) if (!(state === 'casting' && released)) fx[key] += ((id === key ? 1 : 0) - fx[key]) * k;
+
+      const upLocal = _v3.set(0, 1, 0).applyQuaternion(_q.copy(camera.quaternion).invert());
+      let lightAmt = 0, lightPos = null, lightCol = 0xffffff;
+
+      // --- Bola api di telapak kanan ---
+      const orbAmt = Math.max(fx.fire, fx.nova);
+      handOrb.visible = orbAmt > 0.02;
+      if (handOrb.visible) {
+        const isNova = fx.nova > fx.fire;
+        let p, size;
+        if (isNova) {
+          p = toCam(worldPos(R.anchors.palm).lerp(worldPos(L.anchors.palm), 0.5));
+          size = 0.5 + 0.7 * Math.min(1, equipT / SPELLS.KeyX.readyDelay);
+        } else { p = toCam(worldPos(R.anchors.orb)); size = 1; }
+        handOrb.position.copy(p);
+        const pulse = 1 + Math.sin(t * 14) * 0.06 + Math.sin(t * 23) * 0.03;
+        handOrb.scale.setScalar(orbAmt * size * pulse);
+        orbGlow.material.color.set(isNova ? 0xb04dff : 0xff6a1a);
+        orbCore.material.color.set(isNova ? 0xf0dcff : 0xfff0c0);
+        lightAmt = orbAmt * (isNova ? 1.4 : 1); lightPos = p; lightCol = isNova ? 0xb04dff : 0xff7a2a;
+        const rate = isNova ? 3 : 2;
+        for (let i = 0; i < rate; i++) {
+          if (isNova) { // partikel tersedot ke dalam
+            const o = rvec(1).normalize().multiplyScalar(0.12 * size);
+            viewFx.emit(_v1.copy(p).add(o), o.clone().multiplyScalar(-2.2), C(0xffffff), C(0x7a2bff), 0.008, 0.002, 0.45);
+          } else { // nyala api naik
+            const o = rvec(0.018);
+            viewFx.emit(_v1.copy(p).add(o), _v2.copy(upLocal).multiplyScalar(0.12 + Math.random() * 0.1).add(rvec(0.03)), C(0xffd27a), C(0xff2a00), 0.022 * orbAmt, 0.004, 0.35 + Math.random() * 0.2, 1);
+          }
+        }
+      }
+
+      // --- Percikan petir di jari kiri ---
+      const arcOn = fx.bolt > 0.3;
+      if (arcOn) {
+        const ti = toCam(worldPos(L.anchors.index)), tm = toCam(worldPos(L.anchors.middle)), tt = toCam(worldPos(L.anchors.thumb));
+        const eye = _v2.set(0, 0, 0);
+        if (Math.random() < 0.6) {
+          const ends = [[ti, tm], [tm, tt], [ti, toCam(worldPos(L.anchors.palm))]];
+          handArcs.forEach((r, i) => r.set(boltPath(ends[i][0], ends[i][1], 9, 0.35), eye, 0.006));
+          handArcCore.forEach((r, i) => r.set(boltPath(ends[i][0], ends[i][1], 9, 0.25), eye, 0.0018));
+        }
+        if (Math.random() < 0.5) viewFx.emit(Math.random() < 0.5 ? ti : tm, rvec(0.25), C(0xffffff), C(0x2a7bff), 0.006, 0.001, 0.2);
+        lightAmt = Math.max(lightAmt, fx.bolt * (0.7 + Math.random() * 0.5)); lightPos = ti; lightCol = 0x5ec8ff;
+      }
+      for (const r of [...handArcs, ...handArcCore]) { r.mesh.visible = arcOn && r.mesh.visible; r.mat.opacity = fx.bolt; }
+
+      // --- Perisai: partikel di kedua telapak + pratinjau penempatan ---
+      if (fx.barrier > 0.05) {
+        for (const a of arms) {
+          const p = toCam(worldPos(a.anchors.palm));
+          const ang = t * 6 + a.side * 2 + Math.random();
+          const o = _v1.set(Math.cos(ang) * 0.05, rand(0.02), Math.sin(ang) * 0.05);
+          viewFx.emit(p.add(o), rvec(0.05).addScaledVector(upLocal, 0.06), C(0xc8fff0), C(0x14a080), 0.012 * fx.barrier, 0.002, 0.5);
+        }
+        lightAmt = Math.max(lightAmt, fx.barrier * 0.6); lightPos = toCam(worldPos(R.anchors.palm)); lightCol = 0x45ffd2;
+      }
+      barrierPreview.visible = fx.barrier > 0.3 && state === 'ready';
+      if (barrierPreview.visible) { placeBarrier(barrierPreview); previewMat.uniforms.uTime.value = t; }
+
+      handLight.intensity = lightAmt * 0.025;
+      if (lightPos) handLight.position.copy(lightPos);
+      handLight.color.set(lightCol);
+    }
+
+    function updateWorld(dt, t) {
+      // Proyektil
+      for (let i = projectiles.length - 1; i >= 0; i--) {
+        const p = projectiles[i], g = p.g;
+        const prev = g.position.clone();
+        g.position.addScaledVector(p.vel, dt);
+        p.life -= dt;
+        p.l.position.copy(g.position);
+        const big = p.kind === 'nova';
+        for (let k = 0; k < (big ? 6 : 4); k++) {
+          const q = _v1.lerpVectors(prev, g.position, Math.random()).add(rvec(p.r * 0.5));
+          worldFx.emit(q, rvec(0.4), big ? C(0xe6c8ff) : C(0xffd27a), big ? C(0x5a10c0) : C(0xff2a00), p.r * 1.6, p.r * 0.4, 0.35 + Math.random() * 0.25, 2, -0.5);
+        }
+        g.children[0].scale.setScalar((big ? 1.6 : 0.8) * (1 + Math.sin(t * 30) * 0.08));
+        // Tabrakan
+        let hitN = null; const P = g.position;
+        const rr = Math.hypot(P.x, P.z);
+        if (P.y < p.r) hitN = new THREE.Vector3(0, 1, 0);
+        else if (P.y > ROOM_HEIGHT - p.r) hitN = new THREE.Vector3(0, -1, 0);
+        else if (rr > ROOM_RADIUS - p.r) hitN = new THREE.Vector3(-P.x, 0, -P.z).normalize();
+        for (const c of crystals) if (c.userData.alive && c.position.distanceTo(P) < 0.6 + p.r) { breakCrystal(c); hitN = P.clone().sub(c.position).normalize(); }
+        for (const b of barriers) {
+          const d0 = _v1.subVectors(prev, b.mesh.position).dot(b.normal), d1 = _v2.subVectors(P, b.mesh.position).dot(b.normal);
+          if (Math.sign(d0) !== Math.sign(d1) && Math.abs(_v2.dot(b.tangent)) < BARRIER_W / 2 && P.y < BARRIER_H) {
+            hitN = b.normal.clone().multiplyScalar(Math.sign(d0) || 1);
+            b.t = Math.max(b.t, 0); b.hitFlash = 1;
+          }
+        }
+        if (hitN || p.life <= 0) {
+          const pt = P.clone();
+          if (hitN) {
+            if (hitN.y === 1) pt.y = 0; else if (hitN.y === -1) pt.y = ROOM_HEIGHT;
+            else if (rr > ROOM_RADIUS - p.r) pt.multiplyScalar(ROOM_RADIUS / rr).setY(P.y);
+          }
+          explode(pt, hitN || new THREE.Vector3(0, 1, 0), big
+            ? { scale: 2.6, c0: C(0xf3dcff), c1: C(0x6a0fd0), spark: C(0xe0b0ff), light: 0xb04dff, ring: 0xc06bff }
+            : { scale: 1 });
+          releaseLight(p.l, 10);
+          scene.remove(g); g.children.forEach((s) => s.material.dispose());
+          projectiles.splice(i, 1);
+        }
+      }
+
+      // Petir (sinar dunia)
+      worldRibbons.forEach((r) => (r.mesh.visible = false));
+      let ri = 0;
+      for (let i = beams.length - 1; i >= 0; i--) {
+        const b = beams[i];
+        b.t += dt;
+        if (b.t >= b.life) { beams.splice(i, 1); continue; }
+        const fade = 1 - b.t / b.life;
+        const from = worldPos(arms[1].anchors.index);
+        const pts = boltPath(from, b.to, 16, 0.08);
+        const eye = camera.position;
+        if (ri + 3 < worldRibbons.length) {
+          worldRibbons[ri].set(pts, eye, 0.12 * fade); worldRibbons[ri].mat.opacity = fade; ri++;
+          worldRibbons[ri].set(pts, eye, 0.03 * fade); worldRibbons[ri].mat.opacity = fade; ri++;
+          const mid = pts[4 + Math.floor(Math.random() * 6)];
+          const end = mid.clone().add(rvec(1.2));
+          const br = boltPath(mid, end, 6, 0.3);
+          worldRibbons[ri].set(br, eye, 0.05 * fade); worldRibbons[ri].mat.opacity = fade; ri++;
+          worldRibbons[ri].set(br, eye, 0.012 * fade); worldRibbons[ri].mat.opacity = fade; ri++;
+        }
+      }
+
+      // Perisai
+      for (let i = barriers.length - 1; i >= 0; i--) {
+        const b = barriers[i];
+        b.t += dt;
+        const u = b.mesh.material.uniforms;
+        u.uTime.value = t;
+        u.uReveal.value = Math.min(1.06, b.t / 0.35);
+        const hf = (b.hitFlash = (b.hitFlash || 0) * Math.exp(-dt * 6));
+        u.uFade.value = Math.min(1, (b.life - b.t) / 0.6) * (1 + hf * 2);
+        if (b.t >= b.life) { scene.remove(b.mesh); b.mesh.material.dispose(); barriers.splice(i, 1); }
+      }
+
+      // Gelombang kejut
+      for (let i = shockwaves.length - 1; i >= 0; i--) {
+        const s = shockwaves[i];
+        s.t += dt;
+        const f = s.t / s.life;
+        s.m.scale.setScalar(0.2 + s.size * (1 - Math.pow(1 - f, 3)));
+        s.m.material.uniforms.uFade.value = 1 - f;
+        if (f >= 1) { scene.remove(s.m); s.m.geometry.dispose(); s.m.material.dispose(); shockwaves.splice(i, 1); }
+      }
+
+      // Bekas hangus memudar perlahan
+      for (const d of decals) { d.t += dt; d.m.material.opacity = Math.min(1, Math.max(0, 1 - (d.t - 12) / 4)); }
+
+      // Kristal
+      for (const c of crystals) {
+        const u = c.userData;
+        if (!u.alive) {
+          u.respawn -= dt;
+          if (u.respawn <= 0) { u.alive = true; c.visible = true; c.scale.setScalar(0.01); }
+          continue;
+        }
+        c.scale.setScalar(Math.min(1, c.scale.x + dt * 3));
+        c.rotation.y += dt * 0.8;
+        c.position.y = u.home.y + Math.sin(t * 1.5 + u.phase) * 0.15;
+      }
+
+      // Lampu kolam memudar
+      for (const l of lightPool) if (!l.userData.busy && l.intensity > 0) l.intensity = Math.max(0, l.intensity - l.intensity * l.userData.fade * dt - 0.2 * dt);
+    }
+
+    function update(dt) {
+      const t = clock.elapsedTime;
+      updatePlayer(dt);
+      if (arms) {
+        updateSpellState(dt);
+        updateArms(dt, t);
+        camera.updateMatrixWorld(true);
+        updateHandFx(dt, t);
+      }
+      updateWorld(dt, t);
+      worldFx.update(dt);
+      viewFx.update(dt);
+      updateHud();
+    }
+
+    function render() {
+      renderer.clear();
+      renderer.shadowMap.needsUpdate = true;
+      camera.layers.set(0);
+      renderer.render(scene, camera);
+      renderer.clearDepth();
+      camera.layers.set(VIEW);
+      renderer.render(scene, camera);
     }
 
     function animate() {
       const dt = Math.min(clock.getDelta(), 0.05);
       update(dt);
-      renderer.render(scene, camera);
+      render();
       requestAnimationFrame(animate);
     }
     animate();
@@ -293,7 +1276,11 @@
       camera.aspect = window.innerWidth / window.innerHeight;
       camera.updateProjectionMatrix();
       renderer.setSize(window.innerWidth, window.innerHeight);
+      updateParticleScale();
     });
+
+    // Kait debug (konsol): game.equip('KeyQ'), game.cast(), game.cancel()
+    window.game = { equip, cast, cancel, ARMS, HANDS, buildPoses, get state() { return { state, active, equipT, castT }; }, camera };
   </script>
 </body>
 </html>
