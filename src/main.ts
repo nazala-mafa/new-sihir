@@ -69,7 +69,7 @@ ctx.input.onMouse((button) => {
   if (button === 0) ctx.spells.cast();
   if (button === 2) ctx.spells.cancel();
 });
-ctx.events.on('playerDied', () => ctx.spells.reset());
+// Kematian: spellSystem sendiri mengatur state idle tanpa menyentuh cooldown (lihat spellSystem.ts).
 
 ctx.arms.load()
   .then(() => ctx.ui.ready())

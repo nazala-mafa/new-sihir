@@ -47,6 +47,9 @@ export const ARMS: Readonly<Record<PoseName, ArmPose>> = {
   barrierCast:  { pos: [0.2, -0.13, -0.53], rot: [0.15, 0.1, -0.25], wrist: [1.2, 0], hand: 'open' },
   novaReady:    { pos: [0.12, -0.18, -0.4], rot: [0.5, 0.55, -1.5], wrist: [0.15, 0], hand: 'cup' },
   novaCast:     { pos: [0.07, -0.1, -0.55], rot: [0.15, 0.12, -0.3], wrist: [1.2, 0], hand: 'open' },
+  // Tsunami: kedua tangan rendah menghimpun air (telapak ke bawah), lalu didorong maju-naik
+  tsunamiReady: { pos: [0.2, -0.3, -0.36], rot: [0.1, 0.3, -0.3], wrist: [-0.35, 0], hand: 'claw' },
+  tsunamiCast:  { pos: [0.18, -0.08, -0.56], rot: [0.35, 0.12, -0.2], wrist: [1.0, 0], hand: 'open' },
 };
 
 /**

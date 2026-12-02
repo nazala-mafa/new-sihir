@@ -15,7 +15,7 @@ export interface HandFx {
 /** Efek sihir di tangan: bola api/nova, percikan petir, partikel perisai, lampu tangan. */
 export function createHandFx(ctx: GameContext, rt: SpellRuntime): HandFx {
   const camera = ctx.render.camera;
-  const fx: HandFxAmounts = { fire: 0, bolt: 0, barrier: 0, nova: 0 };
+  const fx: HandFxAmounts = { fire: 0, bolt: 0, barrier: 0, nova: 0, tsunami: 0 };
   const novaReadyDelay = spellByCode('KeyX')?.readyDelay ?? 0.9;
 
   // Cahaya sihir di tangan (selalu ada, intensitas diubah → tanpa kompilasi ulang shader)
@@ -104,6 +104,20 @@ export function createHandFx(ctx: GameContext, rt: SpellRuntime): HandFx {
         ctx.fx.view.emit(p.add(o), rvec(0.05).addScaledVector(upLocal, 0.06), C(0xc8fff0), C(0x14a080), 0.012 * fx.barrier, 0.002, 0.5);
       }
       lightAmt = Math.max(lightAmt, fx.barrier * 0.6); lightPos = toCam(R.anchors.palm); lightCol = 0x45ffd2;
+    }
+    // --- Tsunami: pusaran air mengelilingi kedua telapak + tetesan jatuh ---
+    if (fx.tsunami > 0.05) {
+      for (const a of [R, L]) {
+        const p = toCam(a.anchors.palm);
+        for (let i = 0; i < 2; i++) {
+          const ang = t * 9 * a.side + i * Math.PI + Math.random() * 0.4;
+          const o = _v1.set(Math.cos(ang) * 0.065, rand(0.015) - 0.02, Math.sin(ang) * 0.065);
+          const swirl = _v2.set(-Math.sin(ang), 0, Math.cos(ang)).multiplyScalar(0.25 * a.side).addScaledVector(upLocal, -0.04);
+          ctx.fx.view.emit(o.add(p), swirl, C(0xd8f0ff), C(0x1f6fd0), 0.011 * fx.tsunami, 0.003, 0.35);
+        }
+        if (Math.random() < 0.3) ctx.fx.view.emit(p, _v2.copy(upLocal).multiplyScalar(-0.35).add(rvec(0.03)), C(0xbfe8ff), C(0x2a7bff), 0.006, 0.004, 0.5);
+      }
+      lightAmt = Math.max(lightAmt, fx.tsunami * 0.7); lightPos = toCam(R.anchors.palm); lightCol = 0x3aa0ff;
     }
     ctx.barriers.setPreview(fx.barrier > 0.3 && state === 'ready', t);
 

@@ -126,8 +126,6 @@ export function createFx(ctx: GameContext): Fx {
     clear() {
       for (const d of decals) disposeDecal(d);
       decals.length = 0;
-      for (const s of shockwaves) disposeShockwave(s);
-      shockwaves.length = 0;
     },
   };
 }

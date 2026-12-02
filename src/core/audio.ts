@@ -69,6 +69,12 @@ export function createSfx(ctx: GameContext): Sfx {
     thud(v = 1) { noise(0.2, { type: 'lowpass', f0: 600, f1: 80, gain: 0.4 * v }); tone(0.18, { f0: 110, f1: 45, gain: 0.3 * v }); },
     hurt() { tone(0.25, { type: 'sawtooth', f0: 180, f1: 90, gain: 0.12 }); noise(0.15, { type: 'lowpass', f0: 1200, f1: 300, gain: 0.25 }); },
     horn() { tone(1.3, { type: 'sawtooth', f0: 110, f1: 104, gain: 0.08, attack: 0.15 }); tone(1.3, { type: 'sawtooth', f0: 165, f1: 156, gain: 0.05, attack: 0.15 }); },
+    tsunami() {
+      noise(1.6, { type: 'lowpass', f0: 300, f1: 1800, q: 0.7, gain: 0.5, attack: 0.25 });
+      noise(1.2, { type: 'bandpass', f0: 2500, f1: 900, q: 0.6, gain: 0.18, attack: 0.1, delay: 0.2 });
+      tone(1.2, { f0: 70, f1: 45, gain: 0.3, attack: 0.2 });
+    },
+    splash(v = 1) { noise(0.35, { type: 'highpass', f0: 1500, f1: 600, gain: 0.25 * v }); },
     volAt(p) { return THREE.MathUtils.clamp(1 - ctx.render.camera.position.distanceTo(p) / 30, 0.05, 1); },
   };
 }

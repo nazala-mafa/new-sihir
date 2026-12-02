@@ -4,6 +4,7 @@ import { EQUIP_FREQ, SPELL_DEFS, spellByCode } from './defs';
 import { createHandFx } from './handFx';
 import { createLightning } from './lightning';
 import { createProjectiles } from './projectiles';
+import { createTsunami } from './tsunami';
 import type { SpellRuntime } from './runtime';
 
 /** Mesin state sihir: siapkan (equip) → lepaskan (cast) → cooldown. */
@@ -15,6 +16,7 @@ export function createSpellSystem(ctx: GameContext): SpellSystem {
   const handFx = createHandFx(ctx, rt);
   const projectiles = createProjectiles(ctx);
   const lightning = createLightning(ctx);
+  const tsunami = createTsunami(ctx);
 
   function equip(code: string): void {
     const sp = spellByCode(code);
@@ -55,6 +57,8 @@ export function createSpellSystem(ctx: GameContext): SpellSystem {
       const from = worldPos(R.anchors.palm).lerp(worldPos(L.anchors.palm), 0.5);
       projectiles.spawn('nova', from, ctx.combat.aim().point);
       amounts.nova = 0; ctx.player.shake(0.35); ctx.sfx.nova();
+    } else if (sp.id === 'tsunami') {
+      tsunami.spawn(); amounts.tsunami = 0;
     }
   }
 
@@ -87,6 +91,10 @@ export function createSpellSystem(ctx: GameContext): SpellSystem {
     for (const k in cooldowns) cooldowns[k] = 0;
   }
 
+  // gameOver() lama hanya `state = 'idle'; active = null;` — cooldown dibiarkan terus berjalan
+  // (HUD tetap menghitung mundur). Reset cooldown penuh hanya lewat reset() di startMode.
+  ctx.events.on('playerDied', () => { rt.state = 'idle'; rt.active = null; });
+
   return {
     defs: SPELL_DEFS,
     get state() { return rt.state; },
@@ -105,10 +113,12 @@ export function createSpellSystem(ctx: GameContext): SpellSystem {
     updateWorld(dt, t) {
       projectiles.update(dt, t); // proyektil dulu, lalu sinar petir
       lightning.update(dt);
+      tsunami.update(dt, t);
     },
     clearWorld() {
       projectiles.clear();
       lightning.clear();
+      tsunami.clear();
     },
   };
 }

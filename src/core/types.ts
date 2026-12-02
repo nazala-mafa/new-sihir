@@ -6,7 +6,7 @@ import type * as THREE from 'three';
 import type { EventBus, GameEvents } from './events';
 
 export type ModeId = 'training' | 'raid';
-export type SpellId = 'fire' | 'bolt' | 'barrier' | 'nova';
+export type SpellId = 'fire' | 'bolt' | 'barrier' | 'nova' | 'tsunami';
 export type GoblinType = 'grunt' | 'runner' | 'brute';
 export type GoblinState = 'emerge' | 'chase' | 'attack' | 'hit' | 'dead';
 export type Side = 'R' | 'L';
@@ -16,7 +16,8 @@ export type PoseName =
   | 'fireReady' | 'fireThrow'
   | 'boltReady' | 'boltCast'
   | 'barrierReady' | 'barrierCast'
-  | 'novaReady' | 'novaCast';
+  | 'novaReady' | 'novaCast'
+  | 'tsunamiReady' | 'tsunamiCast';
 
 type V3 = THREE.Vector3;
 
@@ -39,6 +40,10 @@ export interface Sfx {
   thud(v?: number): void;
   hurt(): void;
   horn(): void;
+  /** Deburan gelombang tsunami. */
+  tsunami(): void;
+  /** Cipratan air (gelombang menabrak dinding/perisai/target). */
+  splash(v?: number): void;
   /** Volume berdasarkan jarak ke kamera, dibatasi 0.05..1 (1 - d/30). */
   volAt(p: V3): number;
 }
@@ -280,7 +285,7 @@ export interface SpellDef {
 }
 
 export interface SpellSystem {
-  /** Urutan HUD: C, Q, E, X. */
+  /** Urutan HUD: C, Q, E, Z, X. */
   readonly defs: readonly SpellDef[];
   readonly state: SpellState;
   readonly active: SpellDef | null;
